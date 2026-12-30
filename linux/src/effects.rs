@@ -33,6 +33,7 @@ impl FxBuilder {
     }
 
     pub fn circle(&mut self, c: V2, r: f32, segs: usize, color: [f32; 4]) {
+        let segs = segs.max((r * 1.5) as usize).min(48); // big circles need more corners to look round
         for i in 0..segs {
             let a0 = i as f32 / segs as f32 * 2.0 * PI;
             let a1 = (i + 1) as f32 / segs as f32 * 2.0 * PI;
@@ -55,6 +56,26 @@ impl FxBuilder {
                 V2::new(c.x + a1.cos() * rx, c.y + a1.sin() * ry),
                 color,
             );
+        }
+    }
+
+    /// Fills an outline that can be seen whole from its middle.
+    pub fn poly(&mut self, p: &[V2], color: [f32; 4]) {
+        let mid = p.iter().fold(V2::default(), |m, q| m + *q) * (1.0 / p.len().max(1) as f32);
+        for i in 0..p.len() {
+            self.tri(mid, p[i], p[(i + 1) % p.len()], color);
+        }
+    }
+
+    /// A line through all the points, with round joints.
+    pub fn path(&mut self, p: &[V2], w: f32, color: [f32; 4]) {
+        for q in p.windows(2) {
+            self.line(q[0], q[1], w, color);
+        }
+        if color[3] > 0.95 {
+            for q in p {
+                self.circle(*q, w * 0.5, 8, color);
+            }
         }
     }
 
@@ -839,7 +860,7 @@ pub fn draw_cat_effects(
 
     // Toy during Play
     if a.toy_show > 0.02 {
-        let (sp, turn, _) = a.toy.spot(a.toy_time);
+        let (sp, turn, back) = a.toy.spot(a.toy_time);
         let ch = a.heading.cos();
         let sh = a.heading.sin();
         let wx = sp.x * ch - sp.y * sh;
@@ -851,52 +872,17 @@ pub fn draw_cat_effects(
         let sc = k * a.toy_show;
         let far = (1.0 - sp.z / 90.0).max(0.4);
         fx.ellipse(gc, 11.0 * sc * far, 4.5 * sc * far, 12, [0.0, 0.0, 0.0, 0.16 * alpha]);
-        match a.toy {
-            Plaything::Yarn | Plaything::None | Plaything::Any => {
-                let col = hex_rgba(look.accent_hex());
-                fx.circle(tc, 10.5 * sc, 16, [1.0, 1.0, 1.0, alpha]);
-                fx.circle(tc, 8.8 * sc, 16, [col[0], col[1], col[2], alpha]);
-                let p0 = tc + V2::new(turn.cos(), turn.sin()) * (7.0 * sc);
-                let p1 = tc - V2::new(turn.cos(), turn.sin()) * (7.0 * sc);
-                fx.line(p0, p1, 1.5 * sc, hex_rgba(look.dark_hex()));
-            }
-            Plaything::Mouse => {
-                let body = [0.58, 0.60, 0.64, alpha];
-                let pink = [0.95, 0.62, 0.68, alpha];
-                fx.ellipse(tc, 11.0 * sc, 6.5 * sc, 14, [1.0, 1.0, 1.0, alpha]);
-                fx.ellipse(tc, 9.2 * sc, 5.2 * sc, 14, body);
-                fx.circle(tc + V2::new(8.0 * sc, 0.0), 2.2 * sc, 8, pink);
-                fx.circle(tc + V2::new(4.0 * sc, -4.5 * sc), 3.0 * sc, 8, pink);
-                fx.line(tc - V2::new(9.0 * sc, 0.0), tc - V2::new(19.0 * sc, 3.0 * sc), 2.0 * sc, pink);
-            }
-            Plaything::Feather => {
-                let top = V2::new(tc.x, (tc.y - 90.0 * k).max(0.0));
-                fx.line(top, tc, 1.2 * sc, [0.9, 0.9, 0.9, 0.7 * alpha]);
-                let cols = [
-                    [0.2, 0.78, 0.78, alpha],
-                    [0.98, 0.55, 0.25, alpha],
-                    [0.95, 0.42, 0.68, alpha],
-                ];
-                for (i, col) in cols.iter().enumerate() {
-                    let ang = turn + (i as f32 - 1.0) * 0.45 - PI * 0.5;
-                    let tip = tc + V2::new(ang.cos(), ang.sin()) * (14.0 * sc);
-                    fx.line(tc, tip, 5.5 * sc, *col);
-                }
-            }
-            Plaything::Fish => {
-                let blue = [0.28, 0.62, 0.92, alpha];
-                let orange = [0.96, 0.62, 0.22, alpha];
-                fx.ellipse(tc, 13.0 * sc, 7.2 * sc, 14, [1.0, 1.0, 1.0, alpha]);
-                fx.ellipse(tc, 11.2 * sc, 5.8 * sc, 14, blue);
-                fx.tri(
-                    tc - V2::new(10.0 * sc, 0.0),
-                    tc - V2::new(19.0 * sc, 6.0 * sc),
-                    tc - V2::new(19.0 * sc, -6.0 * sc),
-                    orange,
-                );
-                fx.circle(tc + V2::new(6.0 * sc, -1.5 * sc), 1.6 * sc, 6, [1.0, 1.0, 1.0, alpha]);
+        if a.toy == Plaything::Feather {
+            let top = V2::new(tc.x + (follower.pos.x - tc.x) * 0.55, (tc.y - 110.0 * k).max(0.0));
+            let at = |q: f32| V2::new(tc.x + (top.x - tc.x) * q * q, tc.y + (top.y - tc.y) * q);
+            for i in 0..14 {
+                let f = i as f32 / 14.0;
+                fx.line(at(f), at(f + 1.0 / 14.0), 1.3 * k, [0.54, 0.42, 0.35, (1.0 - f) * 0.9 * alpha * a.toy_show]);
             }
         }
+        let flip = if back { -1.0 } else { 1.0 };
+        let turn = turn * if ch <= 0.0 { -1.0 } else { 1.0 };
+        paint_toy(fx, a.toy, tc, sc, turn, flip, a.toy_time, alpha, look);
     }
 
     // Tap marks
@@ -968,6 +954,125 @@ pub fn draw_cat_effects(
                 fx.line(tl, tr, w, c);
                 fx.line(tr, bl, w, c);
                 fx.line(bl, br, w, c);
+            }
+        }
+    }
+}
+
+/// Points along a Bezier curve with three or four corners.
+pub fn curve(c: &[(f32, f32)]) -> Vec<(f32, f32)> {
+    (0..=12)
+        .map(|i| {
+            let t = i as f32 / 12.0;
+            let mut p = c.to_vec();
+            while p.len() > 1 {
+                p = p.windows(2).map(|w| (w[0].0 + (w[1].0 - w[0].0) * t, w[0].1 + (w[1].1 - w[0].1) * t)).collect();
+            }
+            p[0]
+        })
+        .collect()
+}
+
+fn oval_pts(x: f32, y: f32, rx: f32, ry: f32) -> Vec<(f32, f32)> {
+    (0..=24)
+        .map(|i| {
+            let a = i as f32 / 24.0 * 2.0 * PI;
+            (x + a.cos() * rx, y + a.sin() * ry)
+        })
+        .collect()
+}
+
+/// One toy around `at`, about 26 units wide. Its own coordinates have y up.
+#[allow(clippy::too_many_arguments)]
+pub fn paint_toy(fx: &mut FxBuilder, toy: Plaything, at: V2, k: f32, turn: f32, flip: f32, t: f32, alpha: f32, look: Look) {
+    let (cs, sn) = (turn.cos(), turn.sin());
+    let to = |p: &[(f32, f32)]| -> Vec<V2> {
+        p.iter()
+            .map(|&(x, y)| V2::new(at.x + (x * cs - y * sn) * k * flip, at.y - (x * sn + y * cs) * k))
+            .collect()
+    };
+    let ink = |hex: &str, a: f32| {
+        let c = hex_rgba(hex);
+        [c[0], c[1], c[2], a * alpha]
+    };
+    let edge = |fx: &mut FxBuilder, l: &[&Vec<(f32, f32)>]| {
+        for p in l {
+            fx.path(&to(p), 3.6 * k, ink("FAFAF7", 1.0));
+        }
+    };
+    let fill = |fx: &mut FxBuilder, p: &Vec<(f32, f32)>, hex: &str| {
+        let q = to(p);
+        fx.poly(&q, ink(hex, 1.0));
+        fx.path(&q, 0.7 * k, [0.0, 0.0, 0.0, 0.22 * alpha]);
+    };
+    let line = |fx: &mut FxBuilder, p: &[(f32, f32)], hex: &str, w: f32, a: f32| fx.path(&to(p), w * k, ink(hex, a));
+    match toy {
+        Plaything::Mouse => {
+            let wag = (t * 14.0).sin() * 3.0;
+            let tail = curve(&[(-10.0, -2.0), (-15.0, -5.0), (-18.0, 5.0 - wag), (-23.0, 1.0 + wag)]);
+            let mut body = curve(&[(13.0, -2.0), (8.0, 11.0), (-11.0, 12.0), (-11.0, -4.0)]);
+            body.extend(curve(&[(-11.0, -4.0), (-9.0, -6.0), (10.0, -6.0), (13.0, -2.0)]));
+            let w = 1.2 + (t * 9.0).cos().abs() * 3.4;
+            let stem = vec![(-3.0, 6.0), (-3.0, 10.0)];
+            let (k1, k2) = (oval_pts(-3.0 - w / 2.0, 12.2, w / 2.0, 2.2), oval_pts(-3.0 + w / 2.0, 12.2, w / 2.0, 2.2));
+            let ear = oval_pts(3.5, 6.0, 3.6, 3.8);
+            edge(fx, &[&tail, &body, &ear, &stem, &k1, &k2]);
+            line(fx, &tail, "E58B98", 1.8, 1.0);
+            for p in [&stem, &k1, &k2] {
+                line(fx, p, "D9A02B", 1.7, 1.0);
+            }
+            fill(fx, &body, "9AA6B5");
+            fill(fx, &ear, "B9C3CF");
+            fill(fx, &oval_pts(3.7, 5.8, 2.0, 2.2), "F0A9B4");
+            fill(fx, &oval_pts(8.0, 1.6, 1.2, 1.4), "1D1D1F");
+            fill(fx, &oval_pts(13.0, -1.6, 1.4, 1.3), "E58B98");
+        }
+        Plaything::Feather => {
+            let f = (t * 11.0).sin() * 0.06;
+            let plume = |g: f32, l: f32| -> Vec<(f32, f32)> {
+                let mut p = curve(&[(0.0, 0.0), (-6.5, -l * 0.35), (-4.0, -l * 0.9), (0.0, -l)]);
+                p.extend(curve(&[(0.0, -l), (4.0, -l * 0.9), (6.5, -l * 0.35), (0.0, 0.0)]));
+                p.iter().map(|&(x, y)| (x * g.cos() - y * g.sin(), x * g.sin() + y * g.cos())).collect()
+            };
+            let l = [(-0.62 - f, 15.0, "37A6A0"), (0.62 + f, 15.0, "F0A33A"), (0.0, 19.0, "E0567A")];
+            let knot = oval_pts(0.0, 0.0, 2.8, 2.8);
+            for (g, len, _) in l {
+                edge(fx, &[&plume(g, len)]);
+            }
+            edge(fx, &[&knot]);
+            for (g, len, hex) in l {
+                fill(fx, &plume(g, len), hex);
+                line(fx, &[(0.0, 0.0), (g.sin() * 11.0, -g.cos() * 11.0)], "FFFFFF", 0.9, 0.7);
+            }
+            fill(fx, &knot, "7A4B2E");
+        }
+        Plaything::Fish => {
+            let w = (t * 13.0).sin() * 2.0;
+            let mut fin = vec![(-8.0, 0.0), (-16.5, 6.5 + w)];
+            fin.extend(curve(&[(-16.5, 6.5 + w), (-12.5, w), (-16.5, -6.5 + w)]));
+            fin.push((-8.0, 0.0));
+            let mut body = curve(&[(14.0, 0.0), (8.0, 10.5), (-4.0, 9.0), (-10.0, 0.0)]);
+            body.extend(curve(&[(-10.0, 0.0), (-4.0, -9.0), (8.0, -10.5), (14.0, 0.0)]));
+            edge(fx, &[&fin, &body]);
+            fill(fx, &fin, "F08A4B");
+            fill(fx, &body, "4FA9D8");
+            for x in [-4.5_f32, -0.5, 3.5] {
+                line(fx, &curve(&[(x, 4.6), (x + 2.6, 0.0), (x, -4.6)]), "FFFFFF", 1.2, 0.75);
+            }
+            line(fx, &[(7.6, 3.0), (10.0, 0.6)], "1D1D1F", 1.1, 1.0);
+            line(fx, &[(10.0, 3.0), (7.6, 0.6)], "1D1D1F", 1.1, 1.0);
+        }
+        Plaything::Yarn | Plaything::None | Plaything::Any => {
+            let (ball, hex) = (oval_pts(0.0, 0.0, 8.5, 8.5), look.accent_hex());
+            let end = curve(&[(6.0, -6.0), (10.0, -11.0), (12.0, -1.0), (17.0, -5.0)]);
+            edge(fx, &[&ball, &end]);
+            line(fx, &end, hex, 1.5, 1.0);
+            fill(fx, &ball, hex);
+            for c in [[(-2.0, -8.0), (-6.0, -1.0), (-1.0, 8.0)], [(2.0, -8.0), (-1.0, -1.0), (4.0, 7.0)]] {
+                line(fx, &curve(&c), "000000", 1.0, 0.25);
+            }
+            for c in [[(-7.6, 3.0), (1.0, 8.0), (7.8, 1.0)], [(-8.0, -1.0), (1.0, 4.0), (7.8, -2.0)], [(-6.6, -5.0), (1.0, 0.0), (6.6, -5.0)]] {
+                line(fx, &curve(&c), "FFFFFF", 1.0, 0.6);
             }
         }
     }

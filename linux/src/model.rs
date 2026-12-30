@@ -86,6 +86,17 @@ pub fn styles_path() -> PathBuf {
     store_dir().join("styles.json")
 }
 
+/// "My Fox", and not "My My Fox" for a copy of a copy.
+pub fn copy_name(n: &str) -> String {
+    let pattern = crate::lang::tr("edit.copyName");
+    let (a, b) = pattern.split_once("{name}").unwrap_or(("", ""));
+    if a.len() + b.len() > 0 && n.starts_with(a) && n.ends_with(b) && n.len() > a.len() + b.len() {
+        n.to_string()
+    } else {
+        pattern.replace("{name}", n)
+    }
+}
+
 pub struct Model {
     pub config: Config,
     pub custom: Vec<Style>,
@@ -178,12 +189,6 @@ impl Model {
         changed
     }
 
-    pub fn all_styles(&self) -> Vec<Style> {
-        let mut v = Style::builtins();
-        v.extend(self.custom.iter().cloned());
-        v
-    }
-
     pub fn current(&self) -> Style {
         if let Some(s) = self.custom.iter().find(|s| s.id == self.config.selected) {
             return s.clone();
@@ -200,12 +205,24 @@ impl Model {
             f(&mut self.custom[pos]);
         } else {
             let mut copy = self.current();
+            let copy_title = copy.title();
             copy.id = format!("custom-{}", rand::random::<u32>());
-            copy.name = format!("{} copy", copy.name);
+            let name = copy.name.clone();
             f(&mut copy);
+            if copy.name == name {
+                copy.name = copy_name(&copy_title);
+            }
             self.config.selected = copy.id.clone();
             self.custom.push(copy);
         }
+    }
+
+    pub fn duplicate(&mut self) {
+        let mut copy = self.current();
+        copy.name = copy_name(&copy.title());
+        copy.id = format!("custom-{}", rand::random::<u32>());
+        self.config.selected = copy.id.clone();
+        self.custom.push(copy);
     }
 
     pub fn remove_current(&mut self) {

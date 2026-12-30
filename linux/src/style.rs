@@ -56,7 +56,6 @@ impl Animal {
         }
     }
 
-    #[allow(dead_code)]
     pub fn label(self) -> String {
         tr(&format!("animal.{}", self.raw()))
     }
@@ -89,6 +88,9 @@ impl Pattern {
     pub fn raw(self) -> i32 {
         self as i32
     }
+    pub fn label(self) -> String {
+        tr(&format!("pattern.{}", format!("{:?}", self).to_lowercase()))
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -102,6 +104,9 @@ pub enum Accessory {
 }
 
 impl Accessory {
+    pub fn label(self) -> String {
+        tr(&format!("wear.{}", self.raw()))
+    }
     pub const ALL: [Accessory; 5] = [
         Accessory::None,
         Accessory::Collar,
@@ -133,6 +138,9 @@ pub enum Power {
 }
 
 impl Power {
+    pub fn label(self) -> String {
+        tr(&format!("power.{}", self.raw()))
+    }
     pub const ALL: [Power; 7] = [
         Power::None,
         Power::Lightning,
@@ -240,16 +248,16 @@ impl Style {
         self.name.clone()
     }
 
-    #[allow(dead_code)]
+    /// The shout in the speech bubble. The built-in words are translated, words somebody typed are not.
     pub fn says(&self) -> String {
-        if Self::is_builtin_id(&self.id) {
-            let k = format!("says.{}", self.id);
-            let t = tr(&k);
-            if t != k {
-                return t;
-            }
+        const WORDS: [&str; 13] = [
+            "MEOW!", "YIP!", "SQUEAK!", "ROAR!", "WOOF!", "HEY!", "RIBBIT!", "ZAP!", "FWOOSH!", "BRRR!", "BOOM!", "POOF!", "TA-DA!",
+        ];
+        if WORDS.contains(&self.word.as_str()) {
+            tr(&format!("word.{}", self.word.to_lowercase().replace(['!', '-'], "")))
+        } else {
+            self.word.clone()
         }
-        self.word.clone()
     }
 
     pub fn is_builtin_id(id: &str) -> bool {
@@ -542,42 +550,45 @@ impl Style {
 
     pub fn random() -> Style {
         let mut rng = rand::thread_rng();
-        let furs = [
-            "050505", "F08C2E", "E2642B", "8E97A3", "EFE2CC", "FFF4E2", "8A5A3A", "FBF5EA",
-            "4B2A9B", "2C2A33", "3D8FD1",
-        ];
-        let eyes = ["E5B437", "8CCB5E", "6FB6E8", "F2D24B", "7CF0B4", "FFFFFF", "2A1712"];
-        let accs = ["D8392F", "3E8EDE", "FFC21F", "E8352B", "F0569A", "27C4F5", "7A4FE0"];
-        let animal = Animal::ALL[rng.gen_range(0..5)]; // skip picture
-        let pattern = Pattern::ALL[rng.gen_range(0..Pattern::ALL.len())];
-        let accessory = Accessory::ALL[rng.gen_range(0..Accessory::ALL.len())];
+        let hex = |h: f32, s: f32, v: f32| -> String {
+            let c = |n: f32| {
+                let k = (n + h.rem_euclid(1.0) * 6.0) % 6.0;
+                ((v - v * s * k.min(4.0 - k).clamp(0.0, 1.0)) * 255.0).round() as u8
+            };
+            format!("{:02X}{:02X}{:02X}", c(5.0), c(3.0), c(1.0))
+        };
+        let names = tr("surprise.names");
+        let names: Vec<&str> = names.split([',', '，', '、']).map(str::trim).filter(|n| !n.is_empty()).collect();
+        let animal = [Animal::Cat, Animal::Cat, Animal::Cat, Animal::Fox, Animal::Bunny, Animal::Bear, Animal::Dog][rng.gen_range(0..7)];
+        let h: f32 = rng.gen();
+        let dark = rng.gen_bool(0.5);
+        let eye = hex(h + 0.5, 0.65, 0.95);
         Style {
             id: format!("rand-{}", rng.gen::<u64>()),
-            name: "Surprise".into(),
+            name: names.get(rng.gen_range(0..names.len().max(1))).unwrap_or(&"Biscuit").to_string(),
             animal,
-            pattern,
-            fur: furs[rng.gen_range(0..furs.len())].into(),
-            fur2: furs[rng.gen_range(0..furs.len())].into(),
-            eye: eyes[rng.gen_range(0..eyes.len())].into(),
-            pupil: "111111".into(),
-            pupil_size: rng.gen_range(0.55..0.9),
-            eye_size: rng.gen_range(0.85..1.15),
-            outline: "FAFAF7".into(),
-            outline_width: 1.0,
-            inner: "E9A7A7".into(),
-            nose: rng.gen_bool(0.6),
-            accent: accs[rng.gen_range(0..accs.len())].into(),
-            accessory,
-            accessory_color: accs[rng.gen_range(0..accs.len())].into(),
-            chub: rng.gen_range(0.9..1.25),
-            head: rng.gen_range(0.9..1.12),
-            ears: rng.gen_range(0.9..1.18),
-            tail: rng.gen_range(0.9..1.2),
-            fluff: rng.gen_range(0.9..2.2),
+            pattern: Pattern::ALL[rng.gen_range(0..6)], // the hero suits stay with the heroes
+            fur: hex(h, rng.gen_range(0.15..0.7), if dark { rng.gen_range(0.1..0.35) } else { rng.gen_range(0.75..1.0) }),
+            fur2: hex(
+                h + rng.gen_range(-0.08..0.08),
+                rng.gen_range(0.2..0.7),
+                if dark { rng.gen_range(0.6..1.0) } else { rng.gen_range(0.3..0.6) },
+            ),
+            accent: eye.clone(),
+            eye,
+            pupil: "101010".into(),
+            pupil_size: rng.gen_range(0.6..0.85),
+            inner: hex(0.98, 0.3, 0.92),
+            nose: rng.gen_bool(0.5),
+            accessory: Accessory::ALL[rng.gen_range(0..Accessory::ALL.len())],
+            accessory_color: hex(h + 0.35, 0.75, 0.85),
+            chub: rng.gen_range(0.88..1.22),
+            head: rng.gen_range(0.9..1.15),
+            ears: rng.gen_range(0.8..1.25),
+            tail: rng.gen_range(0.7..1.2),
+            fluff: if animal == Animal::Fox { 2.4 } else { rng.gen_range(0.9..1.9) },
             word: animal.default_word().into(),
-            emoji: "🐱".into(),
-            image_file: None,
-            hero: None,
+            ..Style::default()
         }
     }
 }

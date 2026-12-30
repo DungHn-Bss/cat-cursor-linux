@@ -11,7 +11,7 @@ Native Rust port of [`brocketdesign/cat-cursor`](https://github.com/brocketdesig
 - GPU rendering with **wgpu** (Vulkan/GL) using the ported SDF capsule shader (`src/shaders/cat.wgsl`, drawn only on the cat's bounding quad) and 2D effects shader (`src/shaders/fx.wgsl`).
 - Full click-through overlay: clicks, drags, and scrolling pass straight through to underlying windows.
 - Supports both **relative mice** (`REL_X/Y/WHEEL`) and **touchpads** (`ABS_MT_POSITION_X/Y` / `ABS_X/Y` with physical `mm` resolution scaling) via `evdev`, with adaptive acceleration and automatic idle re-sync/gain calibration.
-- Idle toys (yarn ball, wind-up mouse, feather, plush fish), throwable screen yarn ball, sound effects (`rodio`), system tray (`ksni` StatusNotifierItem), and standalone `egui` Settings Studio.
+- Idle toys (yarn ball, wind-up mouse, feather, plush fish), throwable screen yarn ball, sound effects (`rodio`), system tray (`ksni` StatusNotifierItem), and the same settings window as on the Mac (`egui`).
 - 5 embedded languages (`en`, `es`, `fr`, `ja`, `zh-Hans`) plus runtime JSON language loading.
 
 ## Desktops
@@ -61,12 +61,15 @@ cat-cursor --backend x11        # or wayland, or gnome
 
 Settings and your own characters are in `~/.config/cat-cursor/`, or in `$CATCURSOR_DIR`.
 
+The settings are written in Inter, whose licence is in `fonts/OFL.txt`. Chinese, Japanese and Korean use the fonts on your computer.
+
 ## What is different from the Mac
 
 - The normal arrow stays visible. On X11 you can hide it: turn off **Companion mode** in the settings. Wayland doesn't let an app do that.
 - On GNOME (Wayland) the cat doesn't react to the wheel or to typing in Wayland apps, because GNOME doesn't tell anyone.
 - On Wayland desktops with `evdev`, the cat stays on one monitor, and its place is an estimate that is corrected each time the mouse rests.
-- It doesn't react to the volume or to apps that are opening.
+- It doesn't react to the volume or to apps that are opening, so it only talks in the settings.
+- Emoji and your own pictures can't be characters yet.
 
 ## Tests
 

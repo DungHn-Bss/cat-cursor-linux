@@ -71,9 +71,10 @@ pub struct RigFrame {
     pub prims: Vec<Prim>,
     pub u: Uniforms,
     pub head: V2,
-    #[allow(dead_code)]
     pub ear_top: V2,
     pub paw: V2,
+    /// Joints of each limb, for "Show bones" in the settings.
+    pub bones: Vec<Vec<V2>>,
 }
 
 pub fn project_ground(x: f32, y: f32) -> V2 {
@@ -238,6 +239,7 @@ pub fn build_rig(
     }
 
     // Legs
+    let mut bones: Vec<Vec<V2>> = Vec::with_capacity(8);
     let mut leg = |root: V3, paw: V3, front: bool| {
         let bend = if front { -2.0 } else { 4.0 };
         let knee = root.mix(paw, 0.52) + V3::new(bend, 0.0, 0.0);
@@ -245,6 +247,7 @@ pub fn build_rig(
         add(root, if front { 8.0 } else { 9.4 }, knee, 6.7, if front { Part::Foreleg } else { Part::Hindleg }, 6.0, up_z, 0.0, 0.5, 0.0);
         add(knee, 6.7, paw, 6.0, if front { Part::Forelow } else { Part::Hindlow }, 4.0, up_z, 0.5, 1.0, 0.0);
         add(paw, 6.2, foot, 6.0, Part::Paw, 2.0, up_z, 0.0, 1.0, 0.0);
+        bones.push([root, knee, paw, foot].map(flat).to_vec());
     };
     leg(pose.chest + V3::new(0.0, 6.0, -3.0), pose.fl, true);
     leg(pose.chest + V3::new(0.0, -6.0, -3.0), pose.fr, true);
@@ -255,6 +258,7 @@ pub fn build_rig(
     let mut tp = pose.hip + pose.tail_base;
     let mut el = pose.tail_up;
     let mut sd = pose.tail_side;
+    let mut tail_bones = vec![flat(tp)];
     let short = s.animal == Animal::Bunny || s.animal == Animal::Bear;
     if short {
         let n = pose.hip + V3::new(-hr * 0.95, 0.0, 4.0);
@@ -276,11 +280,22 @@ pub fn build_rig(
             let t1 = (i + 1) as f32 / n as f32;
             add(tp, rad(t0), q, rad(t1), Part::Tail, if i == 0 { 7.0 } else { 1.5 }, V3::new(-1.0, 0.0, 0.0), t0, t1, 0.0);
             tp = q;
+            if i % 3 == 2 {
+                tail_bones.push(flat(q));
+            }
             let u = i as f32 / (n - 1) as f32;
             let share = 7.0 / n as f32 * (0.55 + 0.9 * u);
             el += pose.tail_curl * 1.16 * share;
             sd += (pose.tail_side_curl + pose.tail_wave * (time * 3.2 - u * 3.4).sin()) * share;
         }
+    }
+
+    if tail_bones.len() > 1 {
+        bones.push(tail_bones);
+    }
+    bones.push([pose.hip, pose.hip.mix(pose.chest, 0.5), pose.chest, neck_end, pose.head].map(flat).to_vec());
+    for side in [1.0_f32, -1.0] {
+        bones.push([pose.head, head_pt(-2.0, side * 9.0, 14.0), head_pt(-4.0, side * 13.0, 36.0)].map(flat).to_vec());
     }
 
     // Accessories
@@ -401,5 +416,6 @@ pub fn build_rig(
         head: V2::new(hc.x, hc.y),
         ear_top: V2::new(hc.x, e1.y.max(e2.y)),
         paw: paw_pos,
+        bones,
     }
 }

@@ -266,48 +266,143 @@ impl GpuRenderer {
     }
 }
 
+type Job = (Uniforms, Vec<Prim>, Vec<FxVertex>, u32, u32);
+
+/// Draws characters into pictures instead of a window: the settings, and `--render-test`.
+/// It works on a thread of its own, because OpenGL allows one context per thread and the settings window has that one.
+pub struct Offscreen {
+    jobs: std::sync::mpsc::Sender<Job>,
+    done: std::sync::mpsc::Receiver<Result<Vec<u8>, String>>,
+}
+
+impl Offscreen {
+    pub fn new() -> Result<Self, String> {
+        let (jobs, todo) = std::sync::mpsc::channel::<Job>();
+        let (tx, done) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let mut gpu = match OffscreenGpu::new() {
+                Ok(g) => g,
+                Err(e) => {
+                    let _ = tx.send(Err(e));
+                    return;
+                }
+            };
+            let _ = tx.send(Ok(Vec::new()));
+            while let Ok((u, prims, fx, w, h)) = todo.recv() {
+                if tx.send(gpu.render(&u, &prims, &fx, w, h)).is_err() {
+                    break;
+                }
+            }
+        });
+        done.recv().map_err(|_| "The graphics driver stopped".to_string())??;
+        Ok(Self { jobs, done })
+    }
+
+    /// RGBA with premultiplied alpha, top row first.
+    pub fn render(&mut self, u: &Uniforms, prims: &[Prim], fx: &[FxVertex], w: u32, h: u32) -> Result<Vec<u8>, String> {
+        let gone = "The graphics driver stopped";
+        self.jobs.send((*u, prims.to_vec(), fx.to_vec(), w, h)).map_err(|_| gone)?;
+        self.done.recv().map_err(|_| gone)?
+    }
+}
+
+struct OffscreenGpu {
+    device: wgpu::Device,
+    queue: wgpu::Queue,
+    renderer: GpuRenderer,
+    target: Option<Target>,
+}
+
+struct Target {
+    w: u32,
+    h: u32,
+    row: u32, // bytes, rounded up as the GPU wants it
+    tex: wgpu::Texture,
+    buf: wgpu::Buffer,
+}
+
+impl OffscreenGpu {
+    fn new() -> Result<Self, String> {
+        let instance = wgpu::Instance::default();
+        let adapter = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
+            power_preference: wgpu::PowerPreference::LowPower,
+            force_fallback_adapter: false,
+            compatible_surface: None,
+        }))
+        .ok_or("No GPU adapter found")?;
+        let (device, queue) = pollster::block_on(adapter.request_device(
+            &wgpu::DeviceDescriptor {
+                label: Some("offscreen-dev"),
+                required_features: wgpu::Features::empty(),
+                required_limits: wgpu::Limits::default(),
+                memory_hints: Default::default(),
+            },
+            None,
+        ))
+        .map_err(|e| format!("request_device failed: {}", e))?;
+        let renderer = GpuRenderer::new(&device, wgpu::TextureFormat::Rgba8Unorm);
+        Ok(Self { device, queue, renderer, target: None })
+    }
+
+    fn render(&mut self, u: &Uniforms, prims: &[Prim], fx: &[FxVertex], w: u32, h: u32) -> Result<Vec<u8>, String> {
+        if self.target.as_ref().map_or(true, |t| (t.w, t.h) != (w, h)) {
+            let row = (w * 4).div_ceil(wgpu::COPY_BYTES_PER_ROW_ALIGNMENT) * wgpu::COPY_BYTES_PER_ROW_ALIGNMENT;
+            self.target = Some(Target {
+                w,
+                h,
+                row,
+                tex: self.device.create_texture(&wgpu::TextureDescriptor {
+                    label: Some("offscreen-tex"),
+                    size: wgpu::Extent3d { width: w, height: h, depth_or_array_layers: 1 },
+                    mip_level_count: 1,
+                    sample_count: 1,
+                    dimension: wgpu::TextureDimension::D2,
+                    format: wgpu::TextureFormat::Rgba8Unorm,
+                    usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
+                    view_formats: &[],
+                }),
+                buf: self.device.create_buffer(&wgpu::BufferDescriptor {
+                    label: Some("readback"),
+                    size: (row * h) as u64,
+                    usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
+                    mapped_at_creation: false,
+                }),
+            });
+        }
+        let t = self.target.as_ref().unwrap();
+        let view = t.tex.create_view(&Default::default());
+        self.renderer.render_frame(&self.device, &self.queue, &view, w, h, u, prims, fx);
+        let mut enc = self.device.create_command_encoder(&Default::default());
+        enc.copy_texture_to_buffer(
+            t.tex.as_image_copy(),
+            wgpu::TexelCopyBufferInfo {
+                buffer: &t.buf,
+                layout: wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(t.row), rows_per_image: Some(h) },
+            },
+            wgpu::Extent3d { width: w, height: h, depth_or_array_layers: 1 },
+        );
+        self.queue.submit(Some(enc.finish()));
+        let slice = t.buf.slice(..);
+        let (tx, rx) = std::sync::mpsc::channel();
+        slice.map_async(wgpu::MapMode::Read, move |r| {
+            let _ = tx.send(r);
+        });
+        self.device.poll(wgpu::Maintain::Wait);
+        rx.recv().map_err(|e| e.to_string())?.map_err(|e| e.to_string())?;
+        let mut out = Vec::with_capacity((w * h * 4) as usize);
+        for line in slice.get_mapped_range().chunks(t.row as usize) {
+            out.extend_from_slice(&line[..(w * 4) as usize]);
+        }
+        t.buf.unmap();
+        Ok(out)
+    }
+}
+
 /// Offscreen render of a posed character to an RGBA PNG (used by `--render-test`).
 pub fn render_test_png(path: &str, style: &crate::style::Style) -> Result<(), String> {
-    let instance = wgpu::Instance::default();
-    let adapter = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
-        power_preference: wgpu::PowerPreference::LowPower,
-        force_fallback_adapter: false,
-        compatible_surface: None,
-    }))
-    .ok_or("No GPU adapter found")?;
-
-    let (device, queue) = pollster::block_on(adapter.request_device(
-        &wgpu::DeviceDescriptor {
-            label: Some("render-test-dev"),
-            required_features: wgpu::Features::empty(),
-            required_limits: wgpu::Limits::default(),
-            memory_hints: Default::default(),
-        },
-        None,
-    ))
-    .map_err(|e| format!("request_device failed: {}", e))?;
-
     let scale = 2.0_f32;
     let w = (crate::rig::CANVAS_W * scale) as u32;
     let h = (crate::rig::CANVAS_H * scale) as u32;
-    let format = wgpu::TextureFormat::Rgba8Unorm;
-    let tex = device.create_texture(&wgpu::TextureDescriptor {
-        label: Some("render-test-tex"),
-        size: wgpu::Extent3d {
-            width: w,
-            height: h,
-            depth_or_array_layers: 1,
-        },
-        mip_level_count: 1,
-        sample_count: 1,
-        dimension: wgpu::TextureDimension::D2,
-        format,
-        usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
-        view_formats: &[],
-    });
-    let view = tex.create_view(&Default::default());
-
-    let renderer = GpuRenderer::new(&device, format);
     let mut anim = crate::pose::Animator::default();
     anim.heading = -2.2;
     anim.snap();
@@ -316,60 +411,6 @@ pub fn render_test_png(path: &str, style: &crate::style::Style) -> Result<(), St
     rig.u.view[1] = h as f32;
     rig.u.quad = [0.0, 0.0, w as f32, h as f32];
     rig.u.screen = [w as f32, h as f32, 1.0, 0.0];
-
-    renderer.render_frame(&device, &queue, &view, w, h, &rig.u, &rig.prims, &[]);
-
-    let align = wgpu::COPY_BYTES_PER_ROW_ALIGNMENT;
-    let unpadded = w * 4;
-    let padded = unpadded.div_ceil(align) * align;
-    let buf = device.create_buffer(&wgpu::BufferDescriptor {
-        label: Some("readback"),
-        size: (padded * h) as u64,
-        usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
-        mapped_at_creation: false,
-    });
-    let mut enc = device.create_command_encoder(&Default::default());
-    enc.copy_texture_to_buffer(
-        wgpu::TexelCopyTextureInfo {
-            texture: &tex,
-            mip_level: 0,
-            origin: wgpu::Origin3d::ZERO,
-            aspect: wgpu::TextureAspect::All,
-        },
-        wgpu::TexelCopyBufferInfo {
-            buffer: &buf,
-            layout: wgpu::TexelCopyBufferLayout {
-                offset: 0,
-                bytes_per_row: Some(padded),
-                rows_per_image: Some(h),
-            },
-        },
-        wgpu::Extent3d {
-            width: w,
-            height: h,
-            depth_or_array_layers: 1,
-        },
-    );
-    queue.submit(Some(enc.finish()));
-
-    let slice = buf.slice(..);
-    let (tx, rx) = std::sync::mpsc::channel();
-    slice.map_async(wgpu::MapMode::Read, move |r| {
-        let _ = tx.send(r);
-    });
-    device.poll(wgpu::Maintain::Wait);
-    rx.recv().map_err(|e| e.to_string())?.map_err(|e| e.to_string())?;
-
-    let data = slice.get_mapped_range();
-    let mut img = vec![0u8; (w * h * 4) as usize];
-    for y in 0..h {
-        let src = (y * padded) as usize;
-        let dst = (y * unpadded) as usize;
-        img[dst..dst + unpadded as usize].copy_from_slice(&data[src..src + unpadded as usize]);
-    }
-    drop(data);
-    buf.unmap();
-
-    image::save_buffer(path, &img, w, h, image::ColorType::Rgba8).map_err(|e| e.to_string())?;
-    Ok(())
+    let img = Offscreen::new()?.render(&rig.u, &rig.prims, &[], w, h)?;
+    image::save_buffer(path, &img, w, h, image::ColorType::Rgba8).map_err(|e| e.to_string())
 }

@@ -9,6 +9,7 @@ mod renderer;
 mod rig;
 mod sounds;
 mod studio;
+mod studio_draw;
 mod style;
 mod toys;
 mod tray;
@@ -130,7 +131,7 @@ fn run_logic_test() -> bool {
 
     let builtins = Style::builtins();
     check("has 12 built-ins + 6 heroes", builtins.len() == 18, &format!("{}", builtins.len()));
-    let langs = lang::available();
+    let langs = lang::all();
     check("loads embedded languages", langs.len() >= 5, &format!("{}", langs.len()));
 
     for _ in 0..50 {
@@ -261,6 +262,33 @@ mod tests {
         assert_eq!(Backend::detect(true, "ubuntu:GNOME"), Backend::Gnome);
         assert_eq!(Backend::detect(true, "KDE"), Backend::Wayland);
         assert_eq!(Backend::detect(true, ""), Backend::Wayland);
+    }
+
+    #[test]
+    fn copies_keep_their_names() {
+        assert_eq!(model::copy_name("Fox"), "My Fox");
+        assert_eq!(model::copy_name("My Fox"), "My Fox");
+        assert_eq!(Style::default().says(), "MEOW!");
+        assert_eq!(Style { word: "Hello".into(), ..Style::default() }.says(), "Hello");
+    }
+
+    #[test]
+    fn adds_and_removes_a_language() {
+        let dir = std::env::temp_dir().join(format!("cat-cursor-test-{}", std::process::id()));
+        std::env::set_var("CATCURSOR_DIR", &dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("in.json");
+        std::fs::write(&file, "{").unwrap();
+        assert!(lang::add(&file).is_err());
+        std::fs::write(&file, r#"{"language":"Nederlands","code":"../nl","texts":{"tab.style":"Stijl"}}"#).unwrap();
+        let id = lang::add(&file).unwrap();
+        assert_eq!(id, "own-nl"); // the file can't leave its folder
+        assert!(lang::all().iter().any(|l| l.id == id && l.texts["tab.style"] == "Stijl"));
+        lang::remove(&id);
+        assert!(!lang::all().iter().any(|l| l.id == id));
+        std::fs::write(&file, lang::template()).unwrap();
+        assert!(lang::add(&file).is_ok());
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]

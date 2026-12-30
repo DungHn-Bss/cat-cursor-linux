@@ -9,6 +9,8 @@ pub struct Language {
     pub name: String,
     pub code: String,
     pub texts: HashMap<String, String>,
+    /// Set for a language somebody added themselves.
+    pub file: Option<PathBuf>,
 }
 
 #[derive(Deserialize)]
@@ -59,7 +61,63 @@ fn parse_lang(id: &str, raw: &str) -> Option<Language> {
         name,
         code: if f.code.is_empty() { id.to_string() } else { f.code },
         texts,
+        file: None,
     })
+}
+
+/// Where languages that people add are kept.
+fn folder() -> PathBuf {
+    crate::model::store_dir().join("Languages")
+}
+
+fn reload() {
+    let fresh = init_state().into_inner().unwrap();
+    *STATE.get_or_init(init_state).write().unwrap() = fresh;
+}
+
+/// Checks a file, keeps a copy and returns its id, or the text that says what is wrong with it.
+pub fn add(path: &Path) -> Result<String, String> {
+    let bad = |why: String| tr_fill("language.bad", &[("reason", &why)]);
+    let raw = std::fs::read_to_string(path).map_err(|e| bad(e.to_string()))?;
+    if raw.len() > 1_000_000 || serde_json::from_str::<serde_json::Value>(&raw).is_err() {
+        return Err(bad(tr("language.badJson")));
+    }
+    let l = parse_lang("", &raw).ok_or_else(|| bad(tr("language.badEmpty")))?;
+    let from = if l.code.is_empty() { &l.name } else { &l.code };
+    let name: String = from.chars().filter(|c| c.is_alphanumeric() || *c == '-').take(40).collect();
+    // "own-" keeps it apart from the languages that come with the app
+    let id = format!("own-{}", if name.is_empty() { "language" } else { &name });
+    let to = folder().join(format!("{}.json", id));
+    std::fs::create_dir_all(folder()).and_then(|_| std::fs::write(&to, raw)).map_err(|e| bad(e.to_string()))?;
+    reload();
+    Ok(id)
+}
+
+pub fn remove(id: &str) {
+    let file = all().into_iter().find(|l| l.id == id).and_then(|l| l.file);
+    if let Some(f) = file.filter(|f| f.starts_with(folder())) {
+        let _ = std::fs::remove_file(f);
+        reload();
+    }
+}
+
+/// The English file, ready to be translated.
+pub fn template() -> String {
+    include_str!("../../Languages/en.json")
+        .replace("\"language\": \"English\"", "\"language\": \"My language\"")
+        .replace("\"code\": \"en\"", "\"code\": \"\"")
+        .replace("\"author\": \"brocketdesign\"", "\"author\": \"\"")
+}
+
+pub fn all() -> Vec<Language> {
+    STATE.get_or_init(init_state).read().unwrap().all.clone()
+}
+
+/// The language the computer is set to, or English.
+pub fn system() -> Option<Language> {
+    let all = all();
+    let i = match_system(&all).unwrap_or(0);
+    all.into_iter().nth(i)
 }
 
 fn init_state() -> RwLock<LangState> {
@@ -86,7 +144,8 @@ fn init_state() -> RwLock<LangState> {
                             continue;
                         }
                         if let Ok(raw) = std::fs::read_to_string(&p) {
-                            if let Some(lang) = parse_lang(stem, &raw) {
+                            if let Some(mut lang) = parse_lang(stem, &raw) {
+                                lang.file = Some(p.clone());
                                 all.push(lang);
                             }
                         }
@@ -132,6 +191,9 @@ fn match_system(all: &[Language]) -> Option<usize> {
 
 pub fn use_lang(id: &str) {
     let st = STATE.get_or_init(init_state);
+    if !id.is_empty() && !st.read().unwrap().all.iter().any(|l| l.id == id) {
+        reload(); // added by the settings window while this process was running
+    }
     let mut g = st.write().unwrap();
     if id.is_empty() {
         g.current_idx = match_system(&g.all).unwrap_or(0);
@@ -140,17 +202,10 @@ pub fn use_lang(id: &str) {
     }
 }
 
-#[allow(dead_code)]
 pub fn current_id() -> String {
     let st = STATE.get_or_init(init_state);
     let g = st.read().unwrap();
     g.all.get(g.current_idx).map(|l| l.id.clone()).unwrap_or_else(|| "en".into())
-}
-
-pub fn available() -> Vec<(String, String)> {
-    let st = STATE.get_or_init(init_state);
-    let g = st.read().unwrap();
-    g.all.iter().map(|l| (l.id.clone(), l.name.clone())).collect()
 }
 
 pub fn tr(key: &str) -> String {
@@ -171,7 +226,6 @@ pub fn tr(key: &str) -> String {
     key.to_string()
 }
 
-#[allow(dead_code)]
 pub fn tr_fill(key: &str, vars: &[(&str, &str)]) -> String {
     let mut s = tr(key);
     for (k, v) in vars {

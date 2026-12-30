@@ -11,7 +11,8 @@ case ":${XDG_CURRENT_DESKTOP:-}:" in *:GNOME:*) gnome=yes ;; esac
 
 if [ "${1:-}" = --uninstall ]; then
     pkill -x cat-cursor 2>/dev/null || true
-    rm -f "$bin/cat-cursor" "$data/applications/cat-cursor.desktop" "$data/icons/hicolor/256x256/apps/cat-cursor.png"
+    rm -f "$bin/cat-cursor" "$data/applications/cat-cursor.desktop" "$data/icons/hicolor/256x256/apps/cat-cursor.png" \
+        "${XDG_CONFIG_HOME:-$HOME/.config}/autostart/cat-cursor.desktop"
     rm -rf "$data/cat-cursor/Sounds" "$extension"
     rmdir "$data/cat-cursor" 2>/dev/null || true
     echo "Removed. Your own characters and settings are still in ${XDG_CONFIG_HOME:-$HOME/.config}/cat-cursor"

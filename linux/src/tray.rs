@@ -41,6 +41,7 @@ impl Tray for CatTray {
         let builtins = Style::builtins();
         let style_items: Vec<MenuItem<Self>> = builtins
             .iter()
+            .filter(|s| s.animal != crate::style::Animal::Picture) // not drawn on Linux yet
             .map(|s| {
                 let id = s.id.clone();
                 let label = if s.hero.is_some() {
