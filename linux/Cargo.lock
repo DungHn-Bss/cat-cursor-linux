@@ -707,6 +707,7 @@ name = "cat-cursor"
 version = "0.1.0"
 dependencies = [
  "bytemuck",
+ "dbus",
  "dirs",
  "eframe",
  "egui",

@@ -107,6 +107,9 @@ fn find_sounds_dir() -> Option<PathBuf> {
         PathBuf::from("../Sounds"),
         PathBuf::from("/usr/share/cat-cursor/Sounds"),
     ];
+    if let Some(d) = dirs::data_dir() {
+        candidates.push(d.join("cat-cursor/Sounds")); // where install.sh puts them
+    }
     if let Ok(exe) = std::env::current_exe() {
         if let Some(parent) = exe.parent() {
             candidates.push(parent.join("Sounds"));

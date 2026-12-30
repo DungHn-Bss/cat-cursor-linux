@@ -1,0 +1,7 @@
+{
+  "uuid": "cat-cursor@catcursor.github.io",
+  "name": "Cat Cursor pointer",
+  "description": "Tells the running Cat Cursor app where the pointer is and which mouse buttons are down. Does nothing while the app is closed.",
+  "shell-version": ["45", "46", "47", "48", "49", "50"],
+  "url": "https://github.com/brocketdesign/cat-cursor"
+}

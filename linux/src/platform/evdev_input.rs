@@ -1,5 +1,5 @@
+use std::collections::HashSet;
 use std::fs;
-use std::os::unix::fs::OpenOptionsExt;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::thread;
@@ -66,11 +66,23 @@ impl Default for SharedInput {
     }
 }
 
+/// Keeps looking for devices, so a mouse that is plugged in or wakes up later works too.
 pub fn spawn_evdev_reader(shared: Arc<Mutex<SharedInput>>) {
+    let known = Arc::new(Mutex::new(HashSet::new()));
+    scan_devices(&shared, &known, true);
+    thread::spawn(move || loop {
+        thread::sleep(Duration::from_secs(3));
+        scan_devices(&shared, &known, false);
+    });
+}
+
+fn scan_devices(shared: &Arc<Mutex<SharedInput>>, known: &Arc<Mutex<HashSet<PathBuf>>>, first: bool) {
     let entries = match fs::read_dir("/dev/input") {
         Ok(e) => e,
         Err(err) => {
-            log::error!("Cannot read /dev/input: {}", err);
+            if first {
+                log::error!("Cannot read /dev/input: {}", err);
+            }
             return;
         }
     };
@@ -86,11 +98,15 @@ pub fn spawn_evdev_reader(shared: Arc<Mutex<SharedInput>>) {
         })
         .collect();
     paths.sort();
+    known.lock().unwrap().retain(|p| paths.contains(p));
 
     let mut opened = 0usize;
     let mut perm_err = false;
 
     for path in paths {
+        if known.lock().unwrap().contains(&path) {
+            continue;
+        }
         let mut dev = match Device::open(&path) {
             Ok(d) => d,
             Err(e) => {
@@ -100,6 +116,7 @@ pub fn spawn_evdev_reader(shared: Arc<Mutex<SharedInput>>) {
                 continue;
             }
         };
+        known.lock().unwrap().insert(path.clone());
 
         let has_rel = dev
             .supported_relative_axes()
@@ -181,8 +198,8 @@ pub fn spawn_evdev_reader(shared: Arc<Mutex<SharedInput>>) {
         );
         opened += 1;
 
-        let shared_clone = Arc::clone(&shared);
-        let _ = fs::OpenOptions::new().read(true).custom_flags(0).open(&path);
+        let shared_clone = Arc::clone(shared);
+        let known = Arc::clone(known);
         let _ = thread::Builder::new()
             .name(format!("evdev-{}", path.file_name().unwrap().to_string_lossy()))
             .spawn(move || {
@@ -195,14 +212,15 @@ pub fn spawn_evdev_reader(shared: Arc<Mutex<SharedInput>>) {
                     abs_scale_x,
                     abs_scale_y,
                 );
+                known.lock().unwrap().remove(&path);
             });
     }
 
     if let Ok(mut s) = shared.lock() {
-        s.devices_opened = opened;
+        s.devices_opened += opened;
         s.permission_error = perm_err && opened == 0;
     }
-    if perm_err && opened == 0 {
+    if first && perm_err && opened == 0 {
         log::error!(
             "Permission denied opening /dev/input/event*. Add your user to the input group: sudo usermod -aG input $USER"
         );
@@ -257,9 +275,6 @@ fn run_device_loop(
                             RelativeAxisType::REL_X => rel_dx += ev.value() as f32,
                             RelativeAxisType::REL_Y => rel_dy += ev.value() as f32,
                             RelativeAxisType::REL_WHEEL => scroll += ev.value() as f32 * 6.0,
-                            RelativeAxisType::REL_WHEEL_HI_RES => {
-                                scroll += ev.value() as f32 / 120.0 * 6.0;
-                            }
                             _ => {}
                         },
                         InputEventKind::AbsAxis(axis) if is_touchpad => match axis {
@@ -347,7 +362,8 @@ fn run_device_loop(
                                     sync_req = true;
                                 }
                                 _ => {
-                                    if val == 1 {
+                                    // Touchpads report fingers as keys too; only real keys are typing.
+                                    if val == 1 && key.code() < Key::BTN_0.code() {
                                         typed = true;
                                     }
                                 }
@@ -465,6 +481,7 @@ fn run_device_loop(
                     }
                 }
             }
+            Err(e) if e.raw_os_error() == Some(19) => return, // ENODEV: unplugged
             Err(_) => {
                 thread::sleep(Duration::from_millis(50));
             }

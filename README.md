@@ -23,6 +23,17 @@ Your mouse pointer, replaced by a little cat that runs after your mouse. Or a fo
 
 There is nothing else to install. The cat's icon sits next to the clock, and Control-Alt-Shift-C turns it on or off. To remove the app, quit it from that icon and delete the file.
 
+## Install on Linux
+
+You build it on your own computer, with one command. It tells you if a package is missing.
+
+```sh
+cd linux
+./install.sh
+```
+
+Then open **Cat Cursor** from your applications. It works on X11, on GNOME (Wayland) through a small extension, and on KDE Plasma, Sway, Hyprland and other Wayland desktops. The last steps differ a little for each, see [the Linux notes](linux/README.md).
+
 ## Turning it off
 
 The app asks for no permissions and never goes online. On a Mac, to turn the cat off, press Control-Option-Command-C or use its menu bar icon. Quitting brings your normal arrow back.
@@ -84,6 +95,8 @@ The settings come in two designs, red yarn and golden cat parts. Switch between 
 | `Toys.swift` | The toys, and how they are played with |
 | `Play.swift` | The two designs of the settings, and the Mac menu |
 | `Lang.swift` | Languages, with one file each in `Languages/` |
+
+The Linux version is in `linux/` (Rust). `cargo test` in that folder runs its checks.
 
 The Windows version is in `windows/` (C#, no extra packages). `dotnet build windows` makes it on a Windows PC, and GitHub builds and tests every change.
 

@@ -182,12 +182,21 @@ fn main() {
         return;
     }
 
+    // For a keyboard shortcut set in the desktop's own settings: the running cat picks the change up.
+    if args.iter().any(|a| a == "--toggle") {
+        let mut m = Model::load();
+        m.config.enabled = !m.config.enabled;
+        m.save_config();
+        return;
+    }
+
     let mut backend = Backend::Auto;
     if let Some(i) = args.iter().position(|a| a == "--backend") {
         if let Some(b) = args.get(i + 1) {
             backend = match b.as_str() {
                 "wayland" => Backend::Wayland,
                 "x11" => Backend::X11,
+                "gnome" => Backend::Gnome,
                 _ => Backend::Auto,
             };
         }
@@ -198,6 +207,13 @@ fn main() {
         .position(|a| a == "--duration")
         .and_then(|i| args.get(i + 1))
         .and_then(|s| s.parse::<f64>().ok());
+
+    let backend = backend.resolve();
+    if backend == Backend::Gnome {
+        // The cat is an X11 window here, but the OpenGL driver would prepare for Wayland and draw nothing.
+        // Empty and not removed, because without the variable it tries "wayland-0" by itself.
+        std::env::set_var("WAYLAND_DISPLAY", "");
+    }
 
     let model = Arc::new(Mutex::new(Model::load()));
     if args.iter().any(|a| a == "--companion") {
@@ -210,15 +226,23 @@ fn main() {
     }
 
     let running = Arc::new(AtomicBool::new(true));
-    let _ = signal_hook::flag::register(signal_hook::consts::SIGINT, Arc::clone(&running));
-    let _ = signal_hook::flag::register(signal_hook::consts::SIGTERM, Arc::clone(&running));
+    if let Ok(mut signals) = signal_hook::iterator::Signals::new([signal_hook::consts::SIGINT, signal_hook::consts::SIGTERM]) {
+        let running = Arc::clone(&running);
+        std::thread::spawn(move || {
+            if signals.forever().next().is_some() {
+                running.store(false, std::sync::atomic::Ordering::Relaxed);
+            }
+        });
+    }
 
     let (tx, rx) = mpsc::channel();
     tray::spawn_tray(Arc::clone(&model), tx);
 
-    let res = match backend.resolve() {
+    let res = match backend {
         Backend::Wayland | Backend::Auto => platform::wayland::run_wayland(model, rx, running, duration_secs),
-        Backend::X11 => platform::x11::run_x11(model, rx, running, duration_secs),
+        Backend::X11 => platform::x11::run_x11(model, rx, running, duration_secs, None),
+        Backend::Gnome => platform::gnome::listen()
+            .and_then(|p| platform::x11::run_x11(model, rx, running, duration_secs, Some(p))),
     };
 
     if let Err(e) = res {
@@ -230,6 +254,14 @@ fn main() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn picks_the_backend_for_the_desktop() {
+        assert_eq!(Backend::detect(false, "GNOME"), Backend::X11);
+        assert_eq!(Backend::detect(true, "ubuntu:GNOME"), Backend::Gnome);
+        assert_eq!(Backend::detect(true, "KDE"), Backend::Wayland);
+        assert_eq!(Backend::detect(true, ""), Backend::Wayland);
+    }
 
     #[test]
     fn logic_suite() {

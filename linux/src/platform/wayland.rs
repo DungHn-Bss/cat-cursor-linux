@@ -680,8 +680,9 @@ pub fn run_wayland(
 
         // Keep frame pacing gentle (~60fps)
         let frame_dur = now.elapsed();
-        if frame_dur < Duration::from_millis(16) {
-            std::thread::sleep(Duration::from_millis(16) - frame_dur);
+        let want = crate::platform::frame_time(&follower, alpha, yarn.present);
+        if frame_dur < want {
+            std::thread::sleep(want - frame_dur);
         }
     }
 
